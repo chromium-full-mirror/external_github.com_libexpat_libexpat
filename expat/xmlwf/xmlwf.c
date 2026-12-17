@@ -1392,6 +1392,8 @@ tmain(int argc, XML_Char **argv) {
         break;
       case 'c':
         XML_UseParserAsHandlerArg(parser);
+        // NOTE: The default handler is reset for parameter entity subparsers
+        //       in function `resetSubParserHandlersForCopyMode` in `xmlfile.c`.
         XML_SetDefaultHandler(parser, markup);
         XML_SetElementHandler(parser, defaultStartElement, defaultEndElement);
         XML_SetCharacterDataHandler(parser, defaultCharacterData);

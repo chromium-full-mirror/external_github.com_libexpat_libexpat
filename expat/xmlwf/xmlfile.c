@@ -45,6 +45,7 @@
 
 #include "expat_config.h"
 
+#include <assert.h>
 #include <inttypes.h> // PRIu64
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,6 +62,7 @@
 #include "xmlfile.h"
 #include "xmltchar.h"
 #include "filemap.h"
+#include "userdata.h"
 
 /* Function "read": */
 #if defined(_MSC_VER)
@@ -174,16 +176,48 @@ resolveSystemId(const XML_Char *base, const XML_Char *systemId,
   return *toFree;
 }
 
+static void
+resetSubParserHandlersForCopyMode(XML_Parser subParser) {
+  XML_SetDefaultHandler(subParser, NULL);
+  XML_SetXmlDeclHandler(subParser, NULL);
+}
+
+// Writes a reference to an external general entity ("&<name>;") to the output
+// and parses an empty doducment on `subParser` so that parsing can continue
+// successfully on the parent parser, after.
+static enum XML_Status
+produceGeneralEntityReferenceForCopyMode(XML_Parser subParser,
+                                         const XML_Char *context,
+                                         const XmlwfUserData *userData) {
+  FILE *const fp = userData->fp;
+  puttc(T('&'), fp);
+  fputts(context, fp);
+  puttc(T(';'), fp);
+  enum XML_Status status = XML_Parse64(subParser, "", 0, XML_TRUE);
+  XML_ParserFree(subParser);
+  return status;
+}
+
 static int
 externalEntityRefFilemap(XML_Parser parser, const XML_Char *context,
                          const XML_Char *base, const XML_Char *systemId,
                          const XML_Char *publicId) {
+  XmlwfUserData *const userData = XML_GetUserData(parser);
+  assert(userData != NULL);
   int result = XML_STATUS_OK;
   XML_Char *s;
   const XML_Char *filename;
   XML_Parser entParser = XML_ExternalEntityParserCreate(parser, context, NULL);
   if (entParser == NULL)
     return XML_STATUS_ERROR;
+  if (userData->outputType == 'c') {
+    if (context == NULL) // i.e. external DTD or parameter entity
+      resetSubParserHandlersForCopyMode(entParser);
+    else { // i.e. external general entity
+      return produceGeneralEntityReferenceForCopyMode(entParser, context,
+                                                      userData);
+    }
+  }
   xmlwf_error filemapRes;
   PROCESS_ARGS args;
   UNUSED_P(publicId);
@@ -269,12 +303,22 @@ static int
 externalEntityRefStream(XML_Parser parser, const XML_Char *context,
                         const XML_Char *base, const XML_Char *systemId,
                         const XML_Char *publicId) {
+  XmlwfUserData *const userData = XML_GetUserData(parser);
+  assert(userData != NULL);
   XML_Char *s;
   const XML_Char *filename;
   int ret;
   XML_Parser entParser = XML_ExternalEntityParserCreate(parser, context, 0);
   if (entParser == NULL)
     return XML_STATUS_ERROR;
+  if (userData->outputType == 'c') {
+    if (context == NULL) // i.e. external DTD or parameter entity
+      resetSubParserHandlersForCopyMode(entParser);
+    else { // i.e. external general entity
+      return produceGeneralEntityReferenceForCopyMode(entParser, context,
+                                                      userData);
+    }
+  }
   UNUSED_P(publicId);
   filename = resolveSystemId(base, systemId, &s);
   XML_SetBase(entParser, filename);
